@@ -18,7 +18,7 @@ use crate::{
         _RFC_DIRECTION_RFC_TABLES as RFC_DIRECTION_RFC_TABLES,
     },
     parameter_description, set_chars, set_chars_from_str, set_structure_from_type_handle,
-    set_table_from_type_handle, set_xstring_from_str,
+    set_table_from_type_handle, set_xstring_from_str, xstring_to_string,
     string::SapString,
     structure::SapStructure,
     table::SapTable,
@@ -63,13 +63,6 @@ impl Serialize for Function {
     }
 }
 
-/// Konvertiert XSTRING-Bytes: gültiges UTF-8 wird als Text geliefert, Binärdaten als Hex.
-fn xstring_to_string(bytes: Vec<u8>) -> String {
-    match String::from_utf8(bytes) {
-        Ok(text) => text,
-        Err(e) => e.into_bytes().iter().map(|b| format!("{b:02x}")).collect(),
-    }
-}
 
 /// Erwarteter JSON-Typ für einen SAP-Typ, der über `set_parameters` gesetzt werden kann.
 /// `None` bedeutet: dieser SAP-Typ wird über JSON nicht unterstützt.

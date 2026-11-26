@@ -6,11 +6,12 @@ use crate::{
     librfc::{
         RfcCreateStructure, RfcDescribeType, RfcDestroyStructure, RfcGetBytes, RfcGetChars,
         RfcGetFieldCount, RfcGetFieldDescByIndex, RfcGetFieldDescByName, RfcGetInt, RfcGetInt1,
-        RfcGetString, RfcGetStructure, RfcGetTable, RfcType, RFC_STRUCTURE_HANDLE,
-        RFC_TABLE_HANDLE, RFC_TYPE_DESC_HANDLE,
+        RfcGetString, RfcGetStringLength, RfcGetStructure, RfcGetTable, RfcGetXString, RfcType,
+        RFC_STRUCTURE_HANDLE, RFC_TABLE_HANDLE, RFC_TYPE_DESC_HANDLE,
     },
     set_chars,
     string::SapString,
+    xstring_to_string,
     table::SapTable,
     value::Value,
 };
@@ -216,6 +217,33 @@ impl SapStructure {
                 let t = SapTable::new(table_handle, true);
                 trace!("got table: {:?}", t);
                 Ok(Value::Table(t))
+            }
+            RfcType::XString => {
+                // Erst die Länge ermitteln, dann mit passendem Puffer lesen.
+                let mut length: u32 = 0;
+                let mut ei = error_info();
+                let rc = unsafe {
+                    RfcGetStringLength(self.handle, sap_name.raw_pointer(), &mut length, &mut ei)
+                };
+                check_rc(rc, &ei)?;
+                let mut buffer = vec![0u8; length as usize];
+                let mut read: u32 = 0;
+                let mut ei = error_info();
+                let rc = unsafe {
+                    RfcGetXString(
+                        self.handle,
+                        sap_name.raw_pointer(),
+                        buffer.as_mut_ptr(),
+                        buffer.len() as u32,
+                        &mut read,
+                        &mut ei,
+                    )
+                };
+                check_rc(rc, &ei)?;
+                buffer.truncate(read as usize);
+                Ok(Value::String(SapString::from(
+                    xstring_to_string(buffer).as_str(),
+                )))
             }
             RfcType::Byte => {
                 let mut buffer = vec![0u8; field_descr.ucLength as usize + 3];

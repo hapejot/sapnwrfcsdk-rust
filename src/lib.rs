@@ -11,7 +11,8 @@ use crate::librfc::{
     RfcAppendNewRow, RfcCreateStructure, RfcCreateTable, RfcGetFieldCount, RfcGetFieldDescByIndex,
     RfcSetChars, RfcSetStructure, RfcSetTable, RfcSetXString, RFC_DATA_CONTAINER, RFC_ERROR_INFO,
     RFC_FIELD_DESC, RFC_PARAMETER_DESC, RFC_RC, RFC_TYPE_DESC_HANDLE, _RFCTYPE_RFCTYPE_CHAR,
-    _RFCTYPE_RFCTYPE_STRING, _RFCTYPE_RFCTYPE_STRUCTURE, _RFCTYPE_RFCTYPE_TABLE, _RFC_FIELD_DESC,
+    _RFCTYPE_RFCTYPE_STRING, _RFCTYPE_RFCTYPE_STRUCTURE, _RFCTYPE_RFCTYPE_TABLE,
+    _RFCTYPE_RFCTYPE_XSTRING, _RFC_FIELD_DESC,
     _RFC_RC_RFC_OK, _RFC_TYPE_DESC_HANDLE,
 };
 
@@ -237,6 +238,14 @@ pub(crate) fn set_chars(
     check_rc(rc, &ei)
 }
 
+/// Konvertiert XSTRING-Bytes: gültiges UTF-8 wird als Text geliefert, Binärdaten als Hex.
+pub(crate) fn xstring_to_string(bytes: Vec<u8>) -> String {
+    match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(e) => e.into_bytes().iter().map(|b| format!("{b:02x}")).collect(),
+    }
+}
+
 /// Setzt ein XSTRING-Feld aus den UTF-8-Bytes eines Strings.
 pub(crate) fn set_xstring_from_str(
     cont: *mut RFC_DATA_CONTAINER,
@@ -310,6 +319,16 @@ fn fill_structure(
         match field_descr.type_ {
             _RFCTYPE_RFCTYPE_CHAR | _RFCTYPE_RFCTYPE_STRING => match v {
                 serde_json::Value::String(s) => set_chars_from_str(row_handle, &name, s)?,
+                other => {
+                    return Err(RfcError::TypeMismatch {
+                        name,
+                        expected: "string",
+                        found: json_kind(other),
+                    })
+                }
+            },
+            _RFCTYPE_RFCTYPE_XSTRING => match v {
+                serde_json::Value::String(s) => set_xstring_from_str(row_handle, &name, s)?,
                 other => {
                     return Err(RfcError::TypeMismatch {
                         name,
