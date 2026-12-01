@@ -10,6 +10,7 @@ use crate::{
         RfcDestroyFunction, RfcGetBytes, RfcGetChars, RfcGetDate, RfcGetInt,
         RfcGetParameterCount, RfcGetParameterDescByIndex, RfcGetParameterDescByName,
         RfcGetString, RfcGetStringLength, RfcGetStructure, RfcGetTable, RfcGetXString, RfcInvoke,
+        RfcSetXString,
         RfcType, RFC_CHAR, RFC_CONNECTION_HANDLE, RFC_FUNCTION_DESC_HANDLE,
         RFC_FUNCTION_HANDLE, RFC_INT, RFC_STRUCTURE_HANDLE, RFC_TABLE_HANDLE, RFC_TYPE_DESC_HANDLE,
         _RFC_DIRECTION_RFC_CHANGING as RFC_DIRECTION_RFC_CHANGING,
@@ -119,6 +120,11 @@ impl Function {
         Ok(Self { cn, fh, fd, params })
     }
 
+    /// Parameterbeschreibung der Funktion (Name, Richtung, Typ, Länge).
+    pub fn parameters(&self) -> &[ParameterDescription] {
+        &self.params
+    }
+
     /// Führt die Funktion aus.
     pub fn execute(&self) -> RfcResult<()> {
         trace!("Executing function");
@@ -143,6 +149,50 @@ impl Function {
                 "Nur Strings können als Parameter {name} gesetzt werden"
             ))),
         }
+    }
+
+    /// Liest einen XSTRING-Parameter als rohe Bytes, ohne UTF-8-/Hex-Konvertierung.
+    /// Nötig für Binärinhalte (Bilder, Fonts, gzip-komprimierte HTTP-Antworten), die
+    /// `get` über `Value::String` beschädigen würde.
+    pub fn get_xstring(&self, name: &str) -> RfcResult<Vec<u8>> {
+        let sap_name = SapString::from(name);
+        let mut n: u32 = 0;
+        let mut ei = error_info();
+        let rc = unsafe { RfcGetStringLength(self.fh, sap_name.raw_pointer(), &mut n, &mut ei) };
+        check_rc(rc, &ei)?;
+
+        let mut buffer = vec![0u8; n as usize];
+        let mut xstring_length: u32 = 0;
+        let mut ei = error_info();
+        let rc = unsafe {
+            RfcGetXString(
+                self.fh,
+                sap_name.raw_pointer(),
+                buffer.as_mut_ptr(),
+                buffer.len() as u32,
+                &mut xstring_length,
+                &mut ei,
+            )
+        };
+        check_rc(rc, &ei)?;
+        buffer.truncate(xstring_length as usize);
+        Ok(buffer)
+    }
+
+    /// Setzt einen XSTRING-Parameter aus rohen Bytes (für Binär-Request-Bodies).
+    pub fn set_xstring(&self, name: &str, bytes: &[u8]) -> RfcResult<()> {
+        let sap_name = SapString::from(name);
+        let mut ei = error_info();
+        let rc = unsafe {
+            RfcSetXString(
+                self.fh,
+                sap_name.raw_pointer(),
+                bytes.as_ptr(),
+                bytes.len() as u32,
+                &mut ei,
+            )
+        };
+        check_rc(rc, &ei)
     }
 
     /// Liest einen Parameter.

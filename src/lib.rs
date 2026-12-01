@@ -4,7 +4,7 @@ use string::SapString;
 
 pub use connection::Connection;
 pub use error::{AbapMessage, RfcError, RfcResult, SdkError};
-pub use function::Function;
+pub use function::{Function, ParameterDescription, ParameterDirection};
 pub use value::Value;
 
 use crate::librfc::{
