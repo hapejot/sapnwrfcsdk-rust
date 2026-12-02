@@ -16,6 +16,9 @@ fn main() {
         .blocklist_function("^(memcmp|memcpy|memmove|memset|strlen)$")
         // Tell cargo to invalidate the built crate whenever any of the
         // included header files changed.
+        // C-Kommentare aus den SAP-Headern nicht übernehmen: sie enthalten Code-Beispiele,
+        // die als Rust-Doctests fehlschlagen.
+        .generate_comments(false)
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
         .generate()
         .expect("Unable to generate bindings");

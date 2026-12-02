@@ -5,6 +5,7 @@ use crate::{
     check_ptr, check_rc,
     error::RfcError,
     error_info, json_kind,
+    field::fill_structure,
     librfc::{
         RfcAppendRow, RfcDescribeType, RfcDestroyTable, RfcGetCurrentRow, RfcGetRowCount,
         RfcMoveTo, RFC_TABLE_HANDLE,
@@ -67,18 +68,7 @@ impl SapTable {
         let type_handle = check_ptr(type_handle, &ei, "RfcDescribeType")?;
 
         let structure = SapStructure::from_type(type_handle)?;
-        for (name, value) in obj {
-            match value {
-                serde_json::Value::String(v) => structure.set(name, v.as_str())?,
-                other => {
-                    return Err(RfcError::TypeMismatch {
-                        name: name.clone(),
-                        expected: "string",
-                        found: json_kind(other),
-                    })
-                }
-            }
-        }
+        fill_structure(structure.handle(), type_handle, obj)?;
         let mut ei = error_info();
         let rc = unsafe { RfcAppendRow(self.handle, structure.handle(), &mut ei) };
         check_rc(rc, &ei)

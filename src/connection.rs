@@ -2,6 +2,7 @@ use log::trace;
 
 use crate::{
     check_ptr, check_rc,
+    dictionary::{enrich_interface, text_value},
     error::RfcError,
     error_info,
     function::Function,
@@ -10,8 +11,10 @@ use crate::{
         RfcSetIniPath, RFC_CONNECTION_HANDLE, _RFC_CONNECTION_PARAMETER,
     },
     lock,
+    metadata::InterfaceDeclaration,
     rfc_param::RfcParam,
     string::SapString,
+    value::Value,
     RfcResult, CONNECT_COUNT, INI_PATH_INITIALIZED,
 };
 
@@ -40,10 +43,17 @@ impl Connection {
         !self.cn.is_null()
     }
 
-    /// Setzt das SAP-Ziel (`dest`) aus der sapnwrfc.ini bzw. der RFC_INI-Konfiguration.
-    pub fn destination(mut self, arg: &str) -> Self {
-        self.params.push(RfcParam::new("dest", arg));
+    /// Setzt einen beliebigen Verbindungsparameter, z. B. `ashost`, `sysnr`, `client`, `user`,
+    /// `lang`, `gwhost`, `gwserv`, `program_id`. Die Namen entsprechen sapnwrfc.ini.
+    /// Ein Parameter, der mehrfach gesetzt wird, bleibt in der Reihenfolge der Aufrufe erhalten.
+    pub fn param(mut self, name: &str, value: &str) -> Self {
+        self.params.push(RfcParam::new(name, value));
         self
+    }
+
+    /// Setzt das SAP-Ziel (`dest`) aus der sapnwrfc.ini bzw. der RFC_INI-Konfiguration.
+    pub fn destination(self, arg: &str) -> Self {
+        self.param("dest", arg)
     }
 
     /// Returns a vector of parameter names for the connection.
@@ -98,10 +108,17 @@ impl Connection {
         Ok(self)
     }
 
-    /// Retrieves a function description for the specified function name and creates a call handle.
+    /// Erzeugt einen Aufruf-Handle für eine Funktion. Die Funktion borgt die Verbindung:
+    /// sie kann nicht länger leben als die Verbindung.
     /// # Errors
+    /// * `InvalidInput`, wenn die Verbindung nicht geöffnet ist.
     /// * `Sdk`, wenn die Funktion nicht existiert oder nicht angelegt werden kann.
-    pub fn function(&self, arg: &str) -> RfcResult<Function> {
+    pub fn function(&self, arg: &str) -> RfcResult<Function<'_>> {
+        if !self.is_connected() {
+            return Err(RfcError::InvalidInput(
+                "Verbindung ist nicht geöffnet (connect() aufrufen)".to_string(),
+            ));
+        }
         let name = SapString::from(arg);
 
         let mut ei = error_info();
@@ -112,7 +129,42 @@ impl Connection {
         let fh = unsafe { RfcCreateFunction(fd, &mut ei) };
         let fh = check_ptr(fh, &ei, "RfcCreateFunction")?;
 
-        Function::new(self.cn, fh, fd)
+        Function::new(self, fh, fd)
+    }
+
+    /// Funktionsgruppe eines Bausteins, ermittelt über RFC_FUNCTION_SEARCH (exakter Name).
+    /// `None`, wenn der Baustein in diesem System nicht gefunden wird.
+    pub fn function_group(&self, name: &str) -> RfcResult<Option<String>> {
+        let wanted = name.to_uppercase();
+        let search = self.function("RFC_FUNCTION_SEARCH")?;
+        search.set("FUNCNAME", wanted.as_str())?;
+        search.execute()?;
+
+        let Value::Table(functions) = search.get("FUNCTIONS")? else {
+            return Err(RfcError::Internal("FUNCTIONS ist keine Tabelle".to_string()));
+        };
+        for row in &functions {
+            if let Value::Structure(s) = row {
+                if text_value(s.get("FUNCNAME")?)? == wanted {
+                    return Ok(Some(text_value(s.get("GROUPNAME")?)?));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Komplette Schnittstelle eines Bausteins: Funktionsgruppe, Parameter mit DDIC-Referenz und
+    /// Data-Element, verschachtelte Typen mit den Data-Elementen ihrer Felder, Exceptions.
+    pub fn interface(&self, name: &str) -> RfcResult<InterfaceDeclaration> {
+        let function = self.function(name)?;
+        let mut declaration = function.interface()?;
+        declaration.group = self.function_group(&declaration.name)?;
+        enrich_interface(self, &mut declaration)?;
+        Ok(declaration)
+    }
+
+    pub(crate) fn handle(&self) -> RFC_CONNECTION_HANDLE {
+        self.cn
     }
 }
 
@@ -129,5 +181,27 @@ impl Drop for Connection {
                 trace!("close -> {} connections", *count);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Connection;
+
+    #[test]
+    fn params_are_collected_in_order() {
+        let c = Connection::new()
+            .param("ashost", "host.example")
+            .param("sysnr", "00")
+            .destination("dev");
+        let names: Vec<String> = c.get_params().iter().map(String::from).collect();
+        assert_eq!(names, ["ashost", "sysnr", "dest"]);
+        assert!(!c.is_connected());
+    }
+
+    #[test]
+    fn function_requires_open_connection() {
+        let c = Connection::new().destination("dev");
+        assert!(c.function("RFC_SYSTEM_INFO").is_err());
     }
 }
