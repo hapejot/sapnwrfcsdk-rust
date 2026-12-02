@@ -6,7 +6,8 @@ pub use connection::Connection;
 pub use error::{AbapMessage, RfcError, RfcResult, SdkError};
 pub use function::Function;
 pub use metadata::{
-    ExceptionDescription, FieldDescription, ParameterDescription, ParameterDirection,
+    ExceptionDescription, FieldDeclaration, FieldDescription, InterfaceDeclaration,
+    ParameterDeclaration, ParameterDescription, ParameterDirection, TypeDeclaration,
     TypeDescription,
 };
 pub use types::RfcType;

@@ -36,9 +36,10 @@ pub(crate) fn read_field(
     let n = sap_name.raw_pointer();
     match typ {
         RfcType::Char => {
-            let mut buf = vec![0 as SAP_UC; uc_length as usize + 1];
+            let chars = char_count(uc_length);
+            let mut buf = vec![0 as SAP_UC; chars as usize + 1];
             let mut ei = error_info();
-            let rc = unsafe { RfcGetChars(c, n, buf.as_mut_ptr(), uc_length, &mut ei) };
+            let rc = unsafe { RfcGetChars(c, n, buf.as_mut_ptr(), chars, &mut ei) };
             check_rc(rc, &ei)?;
             Ok(Value::String(SapString::from(buf.as_slice())))
         }
@@ -57,9 +58,10 @@ pub(crate) fn read_field(
             Ok(Value::String(SapString::from(buf.as_slice())))
         }
         RfcType::Num => {
-            let mut buf = vec![0 as SAP_UC; uc_length as usize + 1];
+            let chars = char_count(uc_length);
+            let mut buf = vec![0 as SAP_UC; chars as usize + 1];
             let mut ei = error_info();
-            let rc = unsafe { RfcGetNum(c, n, buf.as_mut_ptr(), uc_length, &mut ei) };
+            let rc = unsafe { RfcGetNum(c, n, buf.as_mut_ptr(), chars, &mut ei) };
             check_rc(rc, &ei)?;
             Ok(Value::String(SapString::from(buf.as_slice())))
         }
@@ -234,9 +236,10 @@ pub(crate) fn write_field(
             let Value::String(s) = value else {
                 return Err(mismatch("string"));
             };
-            let units = numeric_units(&s.to_string_exact(), uc_length).ok_or_else(|| {
+            let chars = char_count(uc_length);
+            let units = numeric_units(&s.to_string_exact(), chars).ok_or_else(|| {
                 RfcError::InvalidInput(format!(
-                    "{name}: kein numerischer Wert mit höchstens {uc_length} Stellen"
+                    "{name}: kein numerischer Wert mit höchstens {chars} Stellen"
                 ))
             })?;
             unsafe { RfcSetNum(c, n, units.as_ptr(), units.len() as u32, &mut ei) }
@@ -531,6 +534,12 @@ fn numeric_units(text: &str, len: u32) -> Option<Vec<SAP_UC>> {
             .map(|b| b as SAP_UC)
             .collect(),
     )
+}
+
+/// Anzahl der Zeichen eines zeichenartigen Feldes. `ucLength` ist in Bytes gezählt, bei
+/// Unicode-Darstellung sind das zwei Bytes je Zeichen.
+fn char_count(uc_length: u32) -> u32 {
+    uc_length / 2
 }
 
 /// Optionales Vorzeichen, Ziffern und höchstens ein Dezimalpunkt, mindestens eine Ziffer.

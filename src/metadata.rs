@@ -10,7 +10,8 @@ use serde::Serialize;
 use crate::{
     check_rc, connection::Connection, error::RfcError, error_info, field_descriptor,
     librfc::{
-        RfcGetFieldCount, RfcGetFieldDescByIndex, RfcGetFieldDescByName, RFC_EXCEPTION_DESC,
+        RfcGetFieldCount, RfcGetFieldDescByIndex, RfcGetFieldDescByName, RfcGetTypeLength,
+        RfcGetTypeName, RFC_ABAP_NAME, RFC_EXCEPTION_DESC,
         RFC_FIELD_DESC, RFC_PARAMETER_DESC, RFC_TYPE_DESC_HANDLE,
         _RFC_DIRECTION_RFC_CHANGING as RFC_DIRECTION_RFC_CHANGING,
         _RFC_DIRECTION_RFC_EXPORT as RFC_DIRECTION_RFC_EXPORT,
@@ -25,9 +26,13 @@ use crate::{
 /// Richtung eines Funktionsparameters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum ParameterDirection {
+    #[serde(rename = "IMPORTING")]
     Import,
+    #[serde(rename = "EXPORTING")]
     Export,
+    #[serde(rename = "CHANGING")]
     Changing,
+    #[serde(rename = "TABLES")]
     Table,
 }
 
@@ -39,7 +44,8 @@ pub struct ParameterDescription<'a> {
     pub direction: ParameterDirection,
     /// Länge in der 1-Byte-Darstellung (`nucLength`).
     pub nuc_length: u32,
-    /// Länge in der 2-Byte-Darstellung (`ucLength`).
+    /// Länge in Bytes der 2-Byte-Darstellung (`ucLength`). Bei CHAR und NUM sind das zwei
+    /// Bytes je Zeichen, also z. B. 60 für CHAR 30.
     pub uc_length: u32,
     pub decimals: u32,
     /// Ob der Parameter in SE37 als optional markiert ist.
@@ -209,11 +215,173 @@ impl<'a> TypeDescription<'a> {
     }
 }
 
+/// Maximale Verschachtelungstiefe beim Ableiten der Typen. Schützt vor Endlosrekursion bei
+/// fehlerhaften Metadaten.
+const MAX_NESTING: usize = 32;
+
+/// Vollständige Typdeklaration einer Struktur oder Tabellenzeile, rekursiv mit allen Feldern.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TypeDeclaration {
+    /// DDIC-Name, z. B. `BAPIRET2`. `None` bei anonymen Typen.
+    pub name: Option<String>,
+    pub nuc_length: u32,
+    pub uc_length: u32,
+    pub fields: Vec<FieldDeclaration>,
+}
+
+/// Feld einer Struktur. Verschachtelte Typen stehen in `structure`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FieldDeclaration {
+    pub name: String,
+    pub datatype: RfcType,
+    pub nuc_length: u32,
+    pub uc_length: u32,
+    pub nuc_offset: u32,
+    pub uc_offset: u32,
+    pub decimals: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub structure: Option<TypeDeclaration>,
+}
+
+/// Parameter einer Funktion mit allen Eigenschaften und, falls vorhanden, dem Typ.
+/// Bei TABLES-Parametern beschreibt `structure` die Zeile der Tabelle.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ParameterDeclaration {
+    pub name: String,
+    pub direction: ParameterDirection,
+    pub datatype: RfcType,
+    pub nuc_length: u32,
+    pub uc_length: u32,
+    pub decimals: u32,
+    pub optional: bool,
+    pub default_value: String,
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub structure: Option<TypeDeclaration>,
+}
+
+/// Komplette Schnittstelle eines Funktionsbausteins.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InterfaceDeclaration {
+    pub name: String,
+    /// Funktionsgruppe, `None` wenn sie nicht ermittelt werden konnte.
+    pub group: Option<String>,
+    pub parameters: Vec<ParameterDeclaration>,
+    pub exceptions: Vec<ExceptionDescription>,
+}
+
+impl<'a> TypeDescription<'a> {
+    /// DDIC-Name des Typs.
+    pub fn name(&self) -> RfcResult<String> {
+        let mut buf: RFC_ABAP_NAME = [0; 31];
+        let mut ei = error_info();
+        let rc = unsafe { RfcGetTypeName(self.handle, buf.as_mut_ptr(), &mut ei) };
+        check_rc(rc, &ei)?;
+        Ok(sap_to_string(&buf))
+    }
+
+    /// Gesamtlänge in der 1-Byte- und der 2-Byte-Darstellung.
+    pub fn lengths(&self) -> RfcResult<(u32, u32)> {
+        let mut nuc: u32 = 0;
+        let mut uc: u32 = 0;
+        let mut ei = error_info();
+        let rc = unsafe { RfcGetTypeLength(self.handle, &mut nuc, &mut uc, &mut ei) };
+        check_rc(rc, &ei)?;
+        Ok((nuc, uc))
+    }
+
+    pub(crate) fn declaration(&self, depth: usize) -> RfcResult<TypeDeclaration> {
+        if depth > MAX_NESTING {
+            return Err(RfcError::InvalidInput(format!(
+                "Typverschachtelung tiefer als {MAX_NESTING} Ebenen"
+            )));
+        }
+        let name = self.name()?;
+        let (nuc_length, uc_length) = self.lengths()?;
+        let fields = self
+            .fields()?
+            .iter()
+            .map(|f| f.declaration(depth + 1))
+            .collect::<RfcResult<Vec<_>>>()?;
+        Ok(TypeDeclaration {
+            name: (!name.is_empty()).then_some(name),
+            nuc_length,
+            uc_length,
+            fields,
+        })
+    }
+}
+
+impl<'a> FieldDescription<'a> {
+    pub(crate) fn declaration(&self, depth: usize) -> RfcResult<FieldDeclaration> {
+        Ok(FieldDeclaration {
+            name: self.name.clone(),
+            datatype: self.datatype,
+            nuc_length: self.nuc_length,
+            uc_length: self.uc_length,
+            nuc_offset: self.nuc_offset,
+            uc_offset: self.uc_offset,
+            decimals: self.decimals,
+            structure: self.sub_type().map(|t| t.declaration(depth)).transpose()?,
+        })
+    }
+}
+
+impl<'a> ParameterDescription<'a> {
+    /// Vollständige Deklaration dieses Parameters, inklusive verschachteltem Typ.
+    pub fn declaration(&self) -> RfcResult<ParameterDeclaration> {
+        Ok(ParameterDeclaration {
+            name: self.name.clone(),
+            direction: self.direction,
+            datatype: self.datatype,
+            nuc_length: self.nuc_length,
+            uc_length: self.uc_length,
+            decimals: self.decimals,
+            optional: self.optional,
+            default_value: self.default_value.clone(),
+            text: self.text.clone(),
+            structure: self.sub_type().map(|t| t.declaration(0)).transpose()?,
+        })
+    }
+}
+
 impl ExceptionDescription {
     pub(crate) fn from_raw(d: &RFC_EXCEPTION_DESC) -> Self {
         Self {
             key: sap_to_string(d.key.as_slice()),
             message: sap_to_string(d.message.as_slice()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn directions_serialize_as_abap_keywords() {
+        assert_eq!(serde_json::to_string(&ParameterDirection::Import).unwrap(), "\"IMPORTING\"");
+        assert_eq!(serde_json::to_string(&ParameterDirection::Export).unwrap(), "\"EXPORTING\"");
+        assert_eq!(serde_json::to_string(&ParameterDirection::Changing).unwrap(), "\"CHANGING\"");
+        assert_eq!(serde_json::to_string(&ParameterDirection::Table).unwrap(), "\"TABLES\"");
+    }
+
+    #[test]
+    fn missing_structure_is_omitted_from_json() {
+        let p = ParameterDeclaration {
+            name: "QUERY_TABLE".into(),
+            direction: ParameterDirection::Import,
+            datatype: RfcType::Char,
+            nuc_length: 30,
+            uc_length: 30,
+            decimals: 0,
+            optional: false,
+            default_value: String::new(),
+            text: String::new(),
+            structure: None,
+        };
+        let json = serde_json::to_value(&p).unwrap();
+        assert_eq!(json["datatype"], "CHAR");
+        assert!(json.get("structure").is_none());
     }
 }

@@ -10,10 +10,22 @@ use crate::{
         RfcSetIniPath, RFC_CONNECTION_HANDLE, _RFC_CONNECTION_PARAMETER,
     },
     lock,
+    metadata::InterfaceDeclaration,
     rfc_param::RfcParam,
     string::SapString,
+    value::Value,
     RfcResult, CONNECT_COUNT, INI_PATH_INITIALIZED,
 };
+
+fn text_value(value: Value) -> RfcResult<String> {
+    match value {
+        Value::String(s) => Ok(String::from(&s)),
+        other => Err(RfcError::Internal(format!(
+            "erwartet Text, erhalten {}",
+            other.kind()
+        ))),
+    }
+}
 
 pub struct Connection {
     cn: RFC_CONNECTION_HANDLE,
@@ -127,6 +139,35 @@ impl Connection {
         let fh = check_ptr(fh, &ei, "RfcCreateFunction")?;
 
         Function::new(self, fh, fd)
+    }
+
+    /// Funktionsgruppe eines Bausteins, ermittelt über RFC_FUNCTION_SEARCH (exakter Name).
+    /// `None`, wenn der Baustein in diesem System nicht gefunden wird.
+    pub fn function_group(&self, name: &str) -> RfcResult<Option<String>> {
+        let wanted = name.to_uppercase();
+        let search = self.function("RFC_FUNCTION_SEARCH")?;
+        search.set("FUNCNAME", wanted.as_str())?;
+        search.execute()?;
+
+        let Value::Table(functions) = search.get("FUNCTIONS")? else {
+            return Err(RfcError::Internal("FUNCTIONS ist keine Tabelle".to_string()));
+        };
+        for row in &functions {
+            if let Value::Structure(s) = row {
+                if text_value(s.get("FUNCNAME")?)? == wanted {
+                    return Ok(Some(text_value(s.get("GROUPNAME")?)?));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Komplette Schnittstelle eines Bausteins, inklusive Funktionsgruppe.
+    pub fn interface(&self, name: &str) -> RfcResult<InterfaceDeclaration> {
+        let function = self.function(name)?;
+        let mut declaration = function.interface()?;
+        declaration.group = self.function_group(&declaration.name)?;
+        Ok(declaration)
     }
 
     pub(crate) fn handle(&self) -> RFC_CONNECTION_HANDLE {

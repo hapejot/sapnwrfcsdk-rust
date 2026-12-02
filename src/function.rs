@@ -19,11 +19,11 @@ use crate::{
     librfc::{
         RfcDestroyFunction, RfcGetExceptionCount, RfcGetExceptionDescByIndex,
         RfcGetParameterCount, RfcGetParameterDescByIndex, RfcGetParameterDescByName,
-        RfcGetStringLength, RfcGetXString, RfcInvoke, RfcSetXString, RFC_CONNECTION_HANDLE,
-        RFC_EXCEPTION_DESC, RFC_FUNCTION_DESC_HANDLE, RFC_FUNCTION_HANDLE, RFC_PARAMETER_DESC,
-        _RFC_RC_RFC_OK,
+        RfcGetFunctionName, RfcGetStringLength, RfcGetXString, RfcInvoke, RfcSetXString,
+        RFC_ABAP_NAME, RFC_CONNECTION_HANDLE, RFC_EXCEPTION_DESC, RFC_FUNCTION_DESC_HANDLE,
+        RFC_FUNCTION_HANDLE, RFC_PARAMETER_DESC, _RFC_RC_RFC_OK,
     },
-    metadata::{ExceptionDescription, ParameterDescription},
+    metadata::{ExceptionDescription, InterfaceDeclaration, ParameterDescription},
     parameter_description,
     string::SapString,
     types::RfcType,
@@ -85,6 +85,31 @@ impl<'a> Function<'a> {
         f.params = load_parameters(fd)?;
         f.exceptions = load_exceptions(fd)?;
         Ok(f)
+    }
+
+    /// DDIC-Name des Funktionsbausteins.
+    pub fn name(&self) -> RfcResult<String> {
+        let mut buf: RFC_ABAP_NAME = [0; 31];
+        let mut ei = error_info();
+        let rc = unsafe { RfcGetFunctionName(self.fd, buf.as_mut_ptr(), &mut ei) };
+        check_rc(rc, &ei)?;
+        Ok(String::from(&SapString::from(buf.as_slice())))
+    }
+
+    /// Vollständige Schnittstelle: alle Parameter mit ihren Typen (rekursiv) und Exceptions.
+    /// Die Funktionsgruppe wird nicht ermittelt, dafür `Connection::interface` verwenden.
+    pub fn interface(&self) -> RfcResult<InterfaceDeclaration> {
+        let parameters = self
+            .params
+            .iter()
+            .map(|p| p.declaration())
+            .collect::<RfcResult<Vec<_>>>()?;
+        Ok(InterfaceDeclaration {
+            name: self.name()?,
+            group: None,
+            parameters,
+            exceptions: self.exceptions.clone(),
+        })
     }
 
     /// Parameterbeschreibung der Funktion (Name, Richtung, Typ, Länge, Optional, Text).
