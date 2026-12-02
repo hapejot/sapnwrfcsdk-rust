@@ -62,6 +62,8 @@ fn server_echoes_one_call() {
         decimals: 0,
         optional: false,
     })
+    .unwrap()
+    .exception("EMPTY_TEXT")
     .unwrap();
 
     server
