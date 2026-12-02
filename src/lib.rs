@@ -12,9 +12,12 @@ pub use metadata::{
     TypeDescription,
 };
 pub use types::RfcType;
+pub use server::{CallError, Direction, ParamSpec, Server, ServerFunction};
 pub use value::Value;
 
-use crate::librfc::{RFC_ERROR_INFO, RFC_FIELD_DESC, RFC_PARAMETER_DESC, RFC_RC, _RFC_RC_RFC_OK};
+use crate::librfc::{
+    RFC_ERROR_INFO, RFC_FIELD_DESC, RFC_PARAMETER_DESC, RFC_RC, RfcSetIniPath, _RFC_RC_RFC_OK,
+};
 
 static CONNECT_COUNT: Mutex<i32> = Mutex::new(0);
 static INI_PATH_INITIALIZED: Mutex<bool> = Mutex::new(false);
@@ -23,6 +26,23 @@ static INI_PATH_INITIALIZED: Mutex<bool> = Mutex::new(false);
 fn lock<T>(m: &Mutex<T>) -> RfcResult<MutexGuard<'_, T>> {
     m.lock()
         .map_err(|e| RfcError::Internal(format!("Mutex vergiftet: {e}")))
+}
+
+/// Setzt den Pfad zur sapnwrfc.ini aus `RFC_INI`, einmal pro Prozess. Für Verbindungen und
+/// Server gleichermaßen.
+pub(crate) fn init_ini_path() -> RfcResult<()> {
+    let mut ini_initialized = lock(&INI_PATH_INITIALIZED)?;
+    if !*ini_initialized {
+        if let Ok(rfc_ini_path) = std::env::var("RFC_INI") {
+            let ini_path = SapString::from(rfc_ini_path);
+            let mut ei = error_info();
+            let rc = unsafe { RfcSetIniPath(ini_path.raw_pointer(), &mut ei) };
+            check_rc(rc, &ei)?;
+            log::trace!("RFC INI path set to: {:?}", ini_path);
+        }
+        *ini_initialized = true;
+    }
+    Ok(())
 }
 
 #[allow(
@@ -41,6 +61,7 @@ pub mod rfc_param;
 mod string;
 
 pub mod connection;
+pub mod server;
 
 mod dictionary;
 mod field;
