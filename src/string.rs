@@ -24,6 +24,12 @@ impl SapString {
     pub fn len(&self) -> usize {
         self.vec.len().saturating_sub(1)
     }
+
+    /// Text ohne Entfernen nachgestellter Leerzeichen. Nötig, wenn Daten unverändert
+    /// übertragen werden müssen (z. B. XSTRING-Inhalte).
+    pub fn to_string_exact(&self) -> String {
+        String::from_utf16_lossy(&self.vec[..self.len()])
+    }
 }
 
 impl std::fmt::Debug for SapString {
