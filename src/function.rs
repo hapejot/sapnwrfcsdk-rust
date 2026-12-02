@@ -7,7 +7,8 @@ use serde::{
 use crate::{
     check_rc, error_info, error::RfcError, json_kind, RfcResult,
     librfc::{
-        RfcDestroyFunction, RfcGetBytes, RfcGetChars, RfcGetDate, RfcGetInt,
+        RfcDestroyFunction, RfcGetBytes, RfcGetChars, RfcGetDate, RfcGetFieldCount,
+        RfcGetFieldDescByIndex, RfcGetInt,
         RfcGetParameterCount, RfcGetParameterDescByIndex, RfcGetParameterDescByName,
         RfcGetString, RfcGetStringLength, RfcGetStructure, RfcGetTable, RfcGetXString, RfcInvoke,
         RfcSetXString,
@@ -42,6 +43,43 @@ pub struct ParameterDescription {
     pub length: i32,
     pub decimals: i32,
     pub type_desc_handle: RFC_TYPE_DESC_HANDLE,
+}
+
+/// Feldbeschreibung einer Struktur oder Tabellenzeile (Name, Datentyp, Längen, Nachkommastellen).
+#[derive(Debug, Clone)]
+pub struct FieldDescription {
+    pub name: String,
+    pub datatype: i32,
+    pub nuc_length: u32,
+    pub uc_length: u32,
+    pub decimals: u32,
+}
+
+impl ParameterDescription {
+    /// Feldliste des Typs dieses Parameters, in der Reihenfolge des Typs. Für TABLES-Parameter ist das die Zeile.
+    pub fn fields(&self) -> RfcResult<Vec<FieldDescription>> {
+        let mut count: cty::c_uint = 0;
+        let mut ei = error_info();
+        let rc = unsafe { RfcGetFieldCount(self.type_desc_handle, &mut count, &mut ei) };
+        check_rc(rc, &ei)?;
+        let mut out = Vec::with_capacity(count as usize);
+        for idx in 0..count {
+            let mut descr = crate::field_descriptor();
+            let mut ei = error_info();
+            let rc = unsafe {
+                RfcGetFieldDescByIndex(self.type_desc_handle, idx, &mut descr, &mut ei)
+            };
+            check_rc(rc, &ei)?;
+            out.push(FieldDescription {
+                name: String::from(&SapString::from(descr.name.as_slice())),
+                datatype: descr.type_,
+                nuc_length: descr.nucLength as u32,
+                uc_length: descr.ucLength as u32,
+                decimals: descr.decimals as u32,
+            });
+        }
+        Ok(out)
+    }
 }
 
 pub struct Function {
