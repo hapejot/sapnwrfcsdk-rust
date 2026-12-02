@@ -2,6 +2,7 @@ use log::trace;
 
 use crate::{
     check_ptr, check_rc,
+    dictionary::{enrich_interface, text_value},
     error::RfcError,
     error_info,
     function::Function,
@@ -16,16 +17,6 @@ use crate::{
     value::Value,
     RfcResult, CONNECT_COUNT, INI_PATH_INITIALIZED,
 };
-
-fn text_value(value: Value) -> RfcResult<String> {
-    match value {
-        Value::String(s) => Ok(String::from(&s)),
-        other => Err(RfcError::Internal(format!(
-            "erwartet Text, erhalten {}",
-            other.kind()
-        ))),
-    }
-}
 
 pub struct Connection {
     cn: RFC_CONNECTION_HANDLE,
@@ -162,11 +153,13 @@ impl Connection {
         Ok(None)
     }
 
-    /// Komplette Schnittstelle eines Bausteins, inklusive Funktionsgruppe.
+    /// Komplette Schnittstelle eines Bausteins: Funktionsgruppe, Parameter mit DDIC-Referenz und
+    /// Data-Element, verschachtelte Typen mit den Data-Elementen ihrer Felder, Exceptions.
     pub fn interface(&self, name: &str) -> RfcResult<InterfaceDeclaration> {
         let function = self.function(name)?;
         let mut declaration = function.interface()?;
         declaration.group = self.function_group(&declaration.name)?;
+        enrich_interface(self, &mut declaration)?;
         Ok(declaration)
     }
 

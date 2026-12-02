@@ -3,6 +3,7 @@ use std::sync::{Mutex, MutexGuard};
 use string::SapString;
 
 pub use connection::Connection;
+pub use dictionary::{DdField, DdType};
 pub use error::{AbapMessage, RfcError, RfcResult, SdkError};
 pub use function::Function;
 pub use metadata::{
@@ -41,6 +42,7 @@ mod string;
 
 pub mod connection;
 
+mod dictionary;
 mod field;
 mod function;
 mod metadata;

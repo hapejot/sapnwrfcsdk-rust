@@ -239,6 +239,9 @@ pub struct FieldDeclaration {
     pub nuc_offset: u32,
     pub uc_offset: u32,
     pub decimals: u32,
+    /// Data-Element aus dem DDIC. Wird über `Connection::interface` ermittelt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_element: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub structure: Option<TypeDeclaration>,
 }
@@ -256,6 +259,15 @@ pub struct ParameterDeclaration {
     pub optional: bool,
     pub default_value: String,
     pub text: String,
+    /// DDIC-Tabelle bzw. Struktur, auf die der Parameter verweist (laut RFC_GET_FUNCTION_INTERFACE).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dd_table: Option<String>,
+    /// DDIC-Feld innerhalb von `dd_table`. Fehlt, wenn der Parameter einen ganzen DDIC-Typ nutzt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dd_field: Option<String>,
+    /// Data-Element des Parameters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_element: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub structure: Option<TypeDeclaration>,
 }
@@ -322,6 +334,7 @@ impl<'a> FieldDescription<'a> {
             nuc_offset: self.nuc_offset,
             uc_offset: self.uc_offset,
             decimals: self.decimals,
+            data_element: None,
             structure: self.sub_type().map(|t| t.declaration(depth)).transpose()?,
         })
     }
@@ -340,6 +353,9 @@ impl<'a> ParameterDescription<'a> {
             optional: self.optional,
             default_value: self.default_value.clone(),
             text: self.text.clone(),
+            dd_table: None,
+            dd_field: None,
+            data_element: None,
             structure: self.sub_type().map(|t| t.declaration(0)).transpose()?,
         })
     }
@@ -378,6 +394,9 @@ mod tests {
             optional: false,
             default_value: String::new(),
             text: String::new(),
+            dd_table: None,
+            dd_field: None,
+            data_element: None,
             structure: None,
         };
         let json = serde_json::to_value(&p).unwrap();
