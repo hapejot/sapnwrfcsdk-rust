@@ -1,21 +1,22 @@
 use log::trace;
 
 use crate::{
-    check_ptr, check_rc,
+    check_ptr,
     dictionary::{enrich_interface, text_value},
     error::RfcError,
     error_info,
     function::Function,
+    init_ini_path,
     librfc::{
         RfcCloseConnection, RfcCreateFunction, RfcGetFunctionDesc, RfcOpenConnection,
-        RfcSetIniPath, RFC_CONNECTION_HANDLE, _RFC_CONNECTION_PARAMETER,
+        RFC_CONNECTION_HANDLE, _RFC_CONNECTION_PARAMETER,
     },
     lock,
     metadata::InterfaceDeclaration,
     rfc_param::RfcParam,
     string::SapString,
     value::Value,
-    RfcResult, CONNECT_COUNT, INI_PATH_INITIALIZED,
+    RfcResult, CONNECT_COUNT,
 };
 
 pub struct Connection {
@@ -66,20 +67,7 @@ impl Connection {
     /// * `InvalidInput`, wenn keine Parameter gesetzt wurden.
     /// * `Sdk`, wenn der INI-Pfad nicht gesetzt oder der Logon abgelehnt wird.
     pub fn connect(mut self) -> RfcResult<Self> {
-        // RFC_INI-Pfad nur einmal setzen, wenn die Umgebungsvariable gesetzt ist.
-        {
-            let mut ini_initialized = lock(&INI_PATH_INITIALIZED)?;
-            if !*ini_initialized {
-                if let Ok(rfc_ini_path) = std::env::var("RFC_INI") {
-                    let ini_path = SapString::from(rfc_ini_path);
-                    let mut ei = error_info();
-                    let rc = unsafe { RfcSetIniPath(ini_path.raw_pointer(), &mut ei) };
-                    check_rc(rc, &ei)?;
-                    trace!("RFC INI path set to: {:?}", ini_path);
-                }
-                *ini_initialized = true;
-            }
-        }
+        init_ini_path()?;
 
         if self.params.is_empty() {
             return Err(RfcError::InvalidInput(
